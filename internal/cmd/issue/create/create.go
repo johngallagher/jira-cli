@@ -3,6 +3,8 @@ package create
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/AlecAivazis/survey/v2"
@@ -495,28 +497,13 @@ Detailed description here...
 `
 	}
 	
-	// Open editor with template content using survey mechanism
-	var ans struct{ Content string }
-	err := survey.Ask([]*survey.Question{
-		{
-			Name: "content",
-			Prompt: &surveyext.JiraEditor{
-				Editor: &survey.Editor{
-					Message:       "Issue content",
-					Default:       templateContent,
-					HideDefault:   true,
-					AppendDefault: true,
-				},
-				BlankAllowed: false,
-			},
-		},
-	}, &ans)
-	
+	// Open editor directly with template content
+	content, err := openEditorDirectly(templateContent)
 	if err != nil {
 		return err
 	}
 	
-	content := strings.TrimSpace(ans.Content)
+	content = strings.TrimSpace(content)
 	if content == "" {
 		return fmt.Errorf("issue content cannot be empty")
 	}
@@ -537,4 +524,50 @@ Detailed description here...
 	}
 	
 	return nil
+}
+
+// openEditorDirectly opens the editor with the given content and returns the edited content
+func openEditorDirectly(initialContent string) (string, error) {
+	// Get editor command from environment variables
+	editorCmd := os.Getenv("JIRA_EDITOR")
+	if editorCmd == "" {
+		editorCmd = os.Getenv("VISUAL")
+	}
+	if editorCmd == "" {
+		editorCmd = os.Getenv("EDITOR")
+	}
+	if editorCmd == "" {
+		editorCmd = "nano" // fallback
+	}
+
+	// Create temporary file
+	tmpFile, err := os.CreateTemp("", "jira-issue-*.md")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp file: %w", err)
+	}
+	defer os.Remove(tmpFile.Name())
+
+	// Write initial content
+	if _, err := tmpFile.WriteString(initialContent); err != nil {
+		return "", fmt.Errorf("failed to write to temp file: %w", err)
+	}
+	tmpFile.Close()
+
+	// Launch editor
+	cmd := exec.Command("sh", "-c", editorCmd+" "+tmpFile.Name())
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("editor command failed: %w", err)
+	}
+
+	// Read back the content
+	content, err := os.ReadFile(tmpFile.Name())
+	if err != nil {
+		return "", fmt.Errorf("failed to read temp file: %w", err)
+	}
+
+	return string(content), nil
 }
