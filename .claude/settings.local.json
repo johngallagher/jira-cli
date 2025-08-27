@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(go build:*)",
+      "Bash(go test:*)",
+      "Bash(source:*)",
+      "Bash(./jira-cli issue create --use-editor -tTask)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

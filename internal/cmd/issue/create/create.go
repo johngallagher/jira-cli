@@ -3,6 +3,7 @@ package create
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
@@ -45,7 +46,13 @@ $ echo "Description from stdin" | jira issue create -s"Summary" -tTask
 
 # For issue description, the flag --body/-b takes precedence over the --template flag
 # The example below will add "Body from flag" as an issue description
-$ jira issue create -tTask -sSummary -b"Body from flag" --template /path/to/template.tpl`
+$ jira issue create -tTask -sSummary -b"Body from flag" --template /path/to/template.tpl
+
+# Use editor to create issue content from local template
+$ jira issue create --use-editor -tTask
+
+# Use editor with environment variable
+$ USE_EDITOR=true jira issue create -tBug`
 
 	flagRaw = "raw"
 )
@@ -83,10 +90,13 @@ func create(cmd *cobra.Command, _ []string) {
 		params: params,
 	}
 
+	// Skip mandatory param check if using editor mode since those will be populated from editor
+	useEditorMode := cc.params.UseEditor || viper.GetString("USE_EDITOR") == "true"
+	
 	if cc.isNonInteractive() || cc.params.NoInput || tui.IsDumbTerminal() {
 		cc.params.NoInput = true
 
-		if cc.isMandatoryParamsMissing() {
+		if !useEditorMode && cc.isMandatoryParamsMissing() {
 			cmdutil.Failed(
 				"Params `--summary` and `--type` is mandatory when using a non-interactive mode",
 			)
@@ -94,11 +104,17 @@ func create(cmd *cobra.Command, _ []string) {
 	}
 
 	cmdutil.ExitIfError(cc.setIssueTypes())
-	cmdutil.ExitIfError(cc.askQuestions())
+	
+	// Handle editor flow if --use-editor flag is set or USE_EDITOR=true
+	if cc.params.UseEditor || viper.GetString("USE_EDITOR") == "true" {
+		cmdutil.ExitIfError(cc.handleEditorFlow())
+	} else {
+		cmdutil.ExitIfError(cc.askQuestions())
 
-	if !params.NoInput {
-		err := cmdcommon.HandleNoInput(params)
-		cmdutil.ExitIfError(err)
+		if !params.NoInput {
+			err := cmdcommon.HandleNoInput(params)
+			cmdutil.ExitIfError(err)
+		}
 	}
 
 	params.Reporter = cmdcommon.GetRelevantUser(client, project, params.Reporter)
@@ -376,6 +392,9 @@ func parseFlags(flags query.FlagParser) *cmdcommon.CreateParams {
 	noInput, err := flags.GetBool("no-input")
 	cmdutil.ExitIfError(err)
 
+	useEditor, err := flags.GetBool("use-editor")
+	cmdutil.ExitIfError(err)
+
 	debug, err := flags.GetBool("debug")
 	cmdutil.ExitIfError(err)
 
@@ -395,6 +414,127 @@ func parseFlags(flags query.FlagParser) *cmdcommon.CreateParams {
 		CustomFields:     custom,
 		Template:         template,
 		NoInput:          noInput,
+		UseEditor:        useEditor,
 		Debug:            debug,
 	}
+}
+
+// parseMarkdownContent parses markdown content from editor and extracts summary and body
+func parseMarkdownContent(content string) (string, string) {
+	lines := strings.Split(strings.TrimSpace(content), "\n")
+	if len(lines) == 0 {
+		return "", ""
+	}
+	
+	var summary, body string
+	var bodyLines []string
+	bodyStarted := false
+	
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		
+		// First non-empty line becomes summary (remove # if present)
+		if summary == "" && line != "" {
+			summary = strings.TrimPrefix(strings.TrimPrefix(line, "#"), " ")
+			continue
+		}
+		
+		// Skip empty lines after summary until we find content
+		if !bodyStarted && line == "" {
+			continue
+		}
+		
+		// Once we have content after summary, everything becomes body
+		if line != "" || bodyStarted {
+			bodyStarted = true
+			// Include all remaining lines (including current)
+			bodyLines = append(bodyLines, lines[i:]...)
+			break
+		}
+	}
+	
+	body = strings.TrimSpace(strings.Join(bodyLines, "\n"))
+	return summary, body
+}
+
+// handleEditorFlow handles the editor-based issue creation flow
+func (cc *createCmd) handleEditorFlow() error {
+	// Check for USE_EDITOR environment variable or flag
+	if !cc.params.UseEditor && viper.GetString("USE_EDITOR") != "true" {
+		return nil
+	}
+	
+	// Check if we're in a proper terminal environment for interactive editor
+	if tui.IsDumbTerminal() {
+		return fmt.Errorf("editor mode requires an interactive terminal")
+	}
+	
+	// Load template content - try local file first, then fall back to template flag
+	var templateContent string
+	
+	// Look for local template files in order of preference
+	templatePaths := []string{".jira-template.md", "jira-template.md"}
+	if cc.params.Template != "" {
+		templatePaths = []string{cc.params.Template}
+	}
+	
+	for _, path := range templatePaths {
+		if content, readErr := cmdutil.ReadFile(path); readErr == nil {
+			templateContent = string(content)
+			break
+		}
+	}
+	
+	// If no template found, use a default
+	if templateContent == "" {
+		templateContent = `# Summary
+Brief description of the issue
+
+## Description
+Detailed description here...
+`
+	}
+	
+	// Open editor with template content using survey mechanism
+	var ans struct{ Content string }
+	err := survey.Ask([]*survey.Question{
+		{
+			Name: "content",
+			Prompt: &surveyext.JiraEditor{
+				Editor: &survey.Editor{
+					Message:       "Issue content",
+					Default:       templateContent,
+					HideDefault:   true,
+					AppendDefault: true,
+				},
+				BlankAllowed: false,
+			},
+		},
+	}, &ans)
+	
+	if err != nil {
+		return err
+	}
+	
+	content := strings.TrimSpace(ans.Content)
+	if content == "" {
+		return fmt.Errorf("issue content cannot be empty")
+	}
+	
+	// Parse the markdown content
+	summary, body := parseMarkdownContent(content)
+	if summary == "" {
+		return fmt.Errorf("issue summary cannot be empty")
+	}
+	
+	// Set the parsed values
+	cc.params.Summary = summary
+	cc.params.Body = body
+	
+	// Default to Task if no issue type specified
+	if cc.params.IssueType == "" {
+		cc.params.IssueType = "Task"
+	}
+	
+	return nil
 }
