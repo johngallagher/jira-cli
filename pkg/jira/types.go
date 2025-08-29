@@ -61,8 +61,9 @@ type Epic struct {
 
 // Issue holds issue info.
 type Issue struct {
-	Key    string      `json:"key"`
-	Fields IssueFields `json:"fields"`
+	Key       string      `json:"key"`
+	Fields    IssueFields `json:"fields"`
+	Changelog *Changelog  `json:"changelog,omitempty"`
 }
 
 // IssueFields holds issue fields.
@@ -190,4 +191,30 @@ type User struct {
 	Name        string `json:"name,omitempty"`
 	DisplayName string `json:"displayName"`
 	Active      bool   `json:"active"`
+}
+
+// Changelog holds issue changelog info.
+type Changelog struct {
+	StartAt    int       `json:"startAt"`
+	MaxResults int       `json:"maxResults"`
+	Total      int       `json:"total"`
+	Histories  []History `json:"histories"`
+}
+
+// History holds individual history entry.
+type History struct {
+	ID      string        `json:"id"`
+	Author  User          `json:"author"`
+	Created string        `json:"created"`
+	Items   []HistoryItem `json:"items"`
+}
+
+// HistoryItem holds individual change item within a history entry.
+type HistoryItem struct {
+	Field      string `json:"field"`
+	FieldType  string `json:"fieldtype"`
+	From       string `json:"from"`
+	FromString string `json:"fromString"`
+	To         string `json:"to"`
+	ToString   string `json:"toString"`
 }

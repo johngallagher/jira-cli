@@ -124,6 +124,26 @@ func ProxyGetIssue(c *jira.Client, key string, opts ...filter.Filter) (*jira.Iss
 	return iss, err
 }
 
+// ProxyGetIssueWithChangelog uses either a v2 or v3 version of the Jira GET /issue/{key}?expand=changelog
+// endpoint to fetch the issue details with changelog based on configured installation type.
+// Defaults to v3 if installation type is not defined in the config.
+func ProxyGetIssueWithChangelog(c *jira.Client, key string) (*jira.Issue, error) {
+	var (
+		iss *jira.Issue
+		err error
+	)
+
+	it := viper.GetString("installation")
+
+	if it == jira.InstallationTypeLocal {
+		iss, err = c.GetIssueWithChangelogV2(key)
+	} else {
+		iss, err = c.GetIssueWithChangelog(key)
+	}
+
+	return iss, err
+}
+
 // ProxySearch uses either a v2 or v3 version of the Jira GET /search endpoint
 // to search for the relevant issues based on configured installation type.
 // Defaults to v3 if installation type is not defined in the config.

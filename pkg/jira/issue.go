@@ -52,6 +52,22 @@ func (c *Client) GetIssueV2(key string, _ ...filter.Filter) (*Issue, error) {
 	return c.getIssue(key, apiVersion2)
 }
 
+// GetIssueWithChangelog fetches issue details with changelog using GET /issue/{key}?expand=changelog endpoint.
+func (c *Client) GetIssueWithChangelog(key string) (*Issue, error) {
+	iss, err := c.getIssueWithChangelog(key, apiVersion3)
+	if err != nil {
+		return nil, err
+	}
+
+	iss.Fields.Description = ifaceToADF(iss.Fields.Description)
+	return iss, nil
+}
+
+// GetIssueWithChangelogV2 fetches issue details with changelog using v2 version of Jira GET /issue/{key}?expand=changelog endpoint.
+func (c *Client) GetIssueWithChangelogV2(key string) (*Issue, error) {
+	return c.getIssueWithChangelog(key, apiVersion2)
+}
+
 func (c *Client) getIssue(key, ver string) (*Issue, error) {
 	rawOut, err := c.getIssueRaw(key, ver)
 	if err != nil {
@@ -60,6 +76,41 @@ func (c *Client) getIssue(key, ver string) (*Issue, error) {
 
 	var iss Issue
 	err = json.Unmarshal([]byte(rawOut), &iss)
+	if err != nil {
+		return nil, err
+	}
+	return &iss, nil
+}
+
+func (c *Client) getIssueWithChangelog(key, ver string) (*Issue, error) {
+	path := fmt.Sprintf("/issue/%s?expand=changelog", key)
+
+	var (
+		res *http.Response
+		err error
+	)
+
+	switch ver {
+	case apiVersion2:
+		res, err = c.GetV2(context.Background(), path, nil)
+	default:
+		res, err = c.Get(context.Background(), path, nil)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+	if res == nil {
+		return nil, ErrEmptyResponse
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	if res.StatusCode != http.StatusOK {
+		return nil, formatUnexpectedResponse(res)
+	}
+
+	var iss Issue
+	err = json.NewDecoder(res.Body).Decode(&iss)
 	if err != nil {
 		return nil, err
 	}
